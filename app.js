@@ -88,7 +88,7 @@ const VIEWS = {
   productos(){ return listView('Todos los productos', `${S.products.length} productos del mercado`, S.products); },
   categoria(){ const c = CATS.find(c=>c.id===V.arg); const items = S.products.filter(p=>p.cat===c.id); return listView(c.name, `${items.length} productos`, items, true); },
   etiqueta(){ return listView('#'+V.tag, 'Productos con esta etiqueta', S.products.filter(p=>p.tags.includes(V.tag))); },
-  busqueda(){ const q=V.q.trim().toLowerCase(); const r=S.products.filter(p=>p.name.toLowerCase().includes(q)||p.tags.some(t=>t.toLowerCase().includes(q))||CATS.find(c=>c.id===p.cat).name.toLowerCase().includes(q)); return listView(`“${esc(V.q)}”`, `${r.length} resultados`, r, false, true); },
+  busqueda(){ const q=norm(V.q); const r=S.products.filter(p=>norm(p.name).includes(q)||p.tags.some(t=>norm(t).includes(q))||norm(CATS.find(c=>c.id===p.cat).name).includes(q)); return listView(`“${esc(V.q)}”`, `${r.length} resultados`, r, false, true); },
   checkout(){
     const z = zoneOf(); const f = S.form; const sub = subtotal(); const tot = sub + fee();
     const short = z && sub < z.min;
@@ -226,6 +226,7 @@ const VIEWS = {
 function listView(title, sub, items, isCat, isSearch){
   const tags = [...new Set(S.products.flatMap(p=>p.tags))];
   return `<div class="wrap">${pageHead(title, sub)}
+    <label class="search" style="margin:0 0 14px;box-shadow:var(--shadow)">${I.search}<input id="q2" type="search" value="${esc(V.q)}" placeholder="Busca en todos los productos…" autocomplete="off" aria-label="Buscar productos"></label>
     ${isCat?`<div class="cats" style="margin-bottom:10px">${CATS.map(c=>`<button class="chip ${V.arg===c.id?'act':''}" style="flex:none" data-a="go" data-v="categoria" data-arg="${c.id}">${c.name}</button>`).join('')}</div>`:''}
     ${!isCat&&!isSearch?`<div class="chips" style="margin-bottom:14px">${tags.map(t=>tagHTML(t,true)).join('')}</div>`:''}
     ${items.length?`<div class="grid">${items.map(cardHTML).join('')}</div>`:`<div class="empty">${bagSVG(0)}<p>No encontramos productos. Prueba con otra palabra.</p></div>`}</div>`;
@@ -298,9 +299,27 @@ function adminOrdersHTML(){
     </div>`;}).join('') : `<div class="empty"><p>No hay pedidos en esta lista.</p></div>`}
     ${f==='semana'&&closedWeek.length>30?`<p class="note" style="margin:0">Mostrando los 30 más recientes.</p>`:''}`;
 }
+const norm = t => String(t).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
+const adminList = () => S.products.filter(p => (V.adminCat==='todas' || p.cat===V.adminCat) && norm(p.name).includes(norm(V.adminQ)));
+function adminSearchHTML(withAdd){
+  const n = adminList().length;
+  return `<div class="panel stack" style="padding:12px">
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+      <label class="search" style="margin:0;flex:1;min-width:200px;box-shadow:none;border:1.5px solid var(--line)">${I.search}<input id="aq" type="search" value="${esc(V.adminQ)}" placeholder="Buscar producto en el catálogo…" autocomplete="off" aria-label="Buscar producto"></label>
+      ${withAdd?`<button class="btn-solid" data-a="openadd" style="padding:12px 16px">+ Agregar producto</button>`:''}
+    </div>
+    <div class="tabs">${[['todas','Todas'],...CATS.map(c=>[c.id,c.name])].map(([k,l])=>`<button class="chip ${V.adminCat===k?'act':''}" data-a="acat" data-v="${k}">${l}</button>`).join('')}</div>
+    <small style="color:var(--muted);font-weight:700">${n===S.products.length?`${n} productos en el catálogo`:`Mostrando ${n} de ${S.products.length}`}</small>
+  </div>`;
+}
+function noMatchHTML(withAdd){
+  const q = V.adminQ.trim();
+  return `<div class="empty" style="padding:20px 10px">${bagSVG(0)}<p>${q?`“${esc(q)}” no está en el catálogo${V.adminCat!=='todas'?' de esta categoría':''}.`:'No hay productos en esta categoría.'}</p>${withAdd&&q?`<button class="btn-solid" data-a="addq">+ Agregar “${esc(q)}”</button>`:''}</div>`;
+}
 function preciosHTML(){
   const dirty = Object.keys(S.draft).length;
-  return `<div class="stack">${S.products.map(p=>{ const v = S.draft[p.id]?.price ?? p.price; const on = S.draft[p.id]?.on ?? p.on; const diff = v - p.prev;
+  const list = adminList();
+  return adminSearchHTML(false) + (list.length?'':noMatchHTML(false)) + `<div class="stack">${list.map(p=>{ const v = S.draft[p.id]?.price ?? p.price; const on = S.draft[p.id]?.on ?? p.on; const diff = v - p.prev;
     return `<div class="prow" style="${on?'':'opacity:.7'}"><span class="th" style="background:${p.bg}">${pic(p)}</span><div class="grow"><b>${esc(p.name)}</b><small class="${!on?'':diff>0?'up':diff<0?'down':'same'}">${!on?'Agotado hoy':`${UNITS[p.unit]} · ayer ${money(p.prev)} ${diff>0?'▲':diff<0?'▼':'· igual'}`}</small></div>
     <label class="pin"><span>$</span><input type="number" inputmode="decimal" min="0" step="0.5" value="${v}" data-price="${p.id}" aria-label="Precio de ${esc(p.name)}"></label>
     <button class="sw ${on?'on':''}" data-a="toggle" data-v="${p.id}" role="switch" aria-checked="${on}" aria-label="Disponible ${esc(p.name)}"></button></div>`;}).join('')}</div>
@@ -309,13 +328,16 @@ function preciosHTML(){
 }
 function productosHTML(){
   const withPhoto = S.products.filter(p=>p.photo).length;
-  return `<div class="info" style="background:rgba(93,173,236,.15)">Sube una foto por producto (se ajusta sola a la tarjeta). Mientras no tenga foto, se muestra la ilustración. ${withPhoto} de ${S.products.length} productos ya tienen foto.</div>
-    <div class="stack">${S.products.map(p=>`<div class="prow"><span class="th" style="background:${p.bg}">${pic(p)}</span>
+  const list = adminList();
+  return adminSearchHTML(true) + (V.showAdd ? addFormHTML() : '') + (list.length||V.showAdd?'':noMatchHTML(true)) + `<div class="info" style="background:rgba(93,173,236,.15)">Sube una foto por producto (se ajusta sola a la tarjeta). Mientras no tenga foto, se muestra la ilustración. ${withPhoto} de ${S.products.length} productos ya tienen foto.</div>
+    <div class="stack">${list.map(p=>`<div class="prow"><span class="th" style="background:${p.bg}">${pic(p)}</span>
       <div class="grow"><b>${esc(p.name)}</b><div class="tags" style="margin-top:4px">${['Fresco','MejorPrecio','Temporada','Local','Nuevo'].map(t=>`<button class="tag t-${t}" style="opacity:${p.tags.includes(t)?1:.3}" data-a="ptag" data-v="${p.id}|${t}" aria-pressed="${p.tags.includes(t)}">#${t}</button>`).join('')}</div></div>
       <label class="btn-soft" for="ph-${p.id}">${p.photo?'Cambiar foto':'Subir foto'}</label><input type="file" accept="image/*" id="ph-${p.id}" data-photo="${p.id}" hidden>
-      ${p.photo?`<button class="btn-soft" style="background:var(--surface-2);color:var(--muted)" data-a="rmphoto" data-v="${p.id}">Quitar</button>`:''}</div>`).join('')}</div>
-    <div class="panel stack"><h2 style="font-size:19px">Agregar producto</h2>
-      <div class="field"><label for="np-name">Nombre</label><input id="np-name" placeholder="Ej. Chile poblano"></div>
+      ${p.photo?`<button class="btn-soft" style="background:var(--surface-2);color:var(--muted)" data-a="rmphoto" data-v="${p.id}">Quitar</button>`:''}</div>`).join('')}</div>`;
+}
+function addFormHTML(){
+  return `<div class="panel stack" id="addform" style="border:2px solid var(--rosa)"><div style="display:flex;justify-content:space-between;align-items:center"><h2 style="font-size:19px">Agregar producto</h2><button class="btn-soft" data-a="closeadd" style="background:var(--surface-2);color:var(--muted)">Cancelar</button></div>
+      <div class="field"><label for="np-name">Nombre</label><input id="np-name" placeholder="Ej. Chile poblano" value="${esc(V.prefill||'')}" autocomplete="off"><small id="np-hint" style="font-weight:700;min-height:16px"></small></div>
       <div class="two"><div class="field"><label for="np-cat">Categoría</label><select id="np-cat">${CATS.map(c=>`<option value="${c.id}">${c.name}</option>`).join('')}</select></div>
       <div class="field"><label for="np-unit">Se vende</label><select id="np-unit">${Object.entries(UNITS).map(([k,l])=>`<option value="${k}">${l}</option>`).join('')}</select></div></div>
       <div class="two"><div class="field"><label for="np-price">Precio</label><input id="np-price" type="number" inputmode="decimal" placeholder="0.00"></div>
@@ -323,6 +345,13 @@ function productosHTML(){
       <div class="field"><label>Etiquetas</label><div class="chips" id="np-tags">${['Fresco','MejorPrecio','Temporada','Local','Nuevo'].map(t=>`<button class="chip" data-a="nptag" data-v="${t}">#${t}</button>`).join('')}</div></div>
       <label style="display:flex;gap:10px;font-weight:700;font-size:14px;align-items:center"><input type="checkbox" id="np-season" style="width:20px;height:20px;accent-color:#E4007C"> Mostrar en "De temporada"</label>
       <button class="btn nylon" data-a="newprod">Publicar producto</button></div>`;
+}
+function dupHint(name){
+  const q = norm(name); if (q.length<2) return '';
+  const same = S.products.find(p=>norm(p.name)===q);
+  if (same) return `<span class="up">Ya existe “${esc(same.name)}” en ${esc(CATS.find(c=>c.id===same.cat).name)}.</span>`;
+  const like = S.products.filter(p=>norm(p.name).includes(q)).slice(0,3);
+  return like.length ? `<span style="color:var(--muted)">Parecidos: ${like.map(p=>esc(p.name)).join(', ')}</span>` : '<span class="down">No existe todavía. Puedes agregarlo.</span>';
 }
 function equipoHTML(){
   return `<div class="panel">${S.drivers.map(d=>`<div class="rowline"><span class="driver"><span class="avatar" style="width:40px;height:40px;font-size:17px">${esc(d.name[0])}</span><b>${esc(d.name)}</b></span><span style="color:var(--muted);font-weight:700">${openCount(d)} abiertos</span></div>`).join('')}</div>
@@ -389,7 +418,7 @@ function addToBag(id, silent){
 function decBag(id){ const p=prod(id); const q=+(S.bag[id]-step(p)).toFixed(2); if(q<1) delete S.bag[id]; else S.bag[id]=q; save(); render(); refreshSheet(); }
 function assignDriver(){ return [...S.drivers].sort((a,b)=> openCount(a)-openCount(b) || a.last-b.last)[0]; }
 function newOrder(o){ const d = assignDriver(); d.last = Date.now(); o.driver = d.id; o.id = pad(++S.seq); S.orders.push(o); return d; }
-function go(view, arg){ V.view=view; V.arg=arg??null; closeAll(); render(); window.scrollTo(0,0); }
+function go(view, arg){ if(view!=='busqueda') V.q=''; V.view=view; V.arg=arg??null; closeAll(); render(); window.scrollTo(0,0); }
 const orderBy = id => S.orders.find(o=>o.id===id);
 function resizeImage(file){ return new Promise((res,rej)=>{ const fr=new FileReader(); fr.onload=()=>{ const img=new Image(); img.onload=()=>{ const max=520; const s=Math.min(1,max/Math.max(img.width,img.height)); const c=document.createElement('canvas'); c.width=Math.round(img.width*s); c.height=Math.round(img.height*s); c.getContext('2d').drawImage(img,0,0,c.width,c.height); res(c.toDataURL('image/jpeg',.8)); }; img.onerror=rej; img.src=fr.result; }; fr.onerror=rej; fr.readAsDataURL(file); }); }
 
@@ -430,15 +459,20 @@ const ACT = {
   atab:v=>{ V.adminTab=v; render(); },
   atabnav:v=>{ V.adminTab=v; go('admin'); },
   ofilter:v=>{ V.orderFilter=v; render(); },
+  acat:v=>{ V.adminCat=v; render(); },
+  openadd:()=>{ V.showAdd=true; V.prefill=''; render(); const n=$('#np-name'); n?.focus(); $('#addform')?.scrollIntoView({block:'center'}); },
+  addq:()=>{ V.showAdd=true; V.prefill=V.adminQ.trim().replace(/^./,c=>c.toUpperCase()); render(); const n=$('#np-name'); if(n){ n.focus(); $('#np-hint').innerHTML=dupHint(n.value); } $('#addform')?.scrollIntoView({block:'center'}); },
+  closeadd:()=>{ V.showAdd=false; V.prefill=''; render(); },
   simulate:()=>{ const r=rng(Date.now()%1e9); const o=makeOrder(r, Date.now(), {status:0, demo:false, turno:curTurno()}); o.times=[fmtT(o.t)]; const d=newOrder(o); save(); V.orderFilter='abiertos'; render(); toast(`Pedido #${o.id} asignado a ${d.name} (tenía menos pedidos abiertos)`); },
   toggle:v=>{ const p=prod(v); const cur = S.draft[v]?.on ?? p.on; S.draft[v] = {...S.draft[v], on:!cur}; cleanDraft(v); render(); },
   publish:()=>{ let n=0; for (const [id,d] of Object.entries(S.draft)){ const p=prod(id); if(d.price!=null && d.price!==p.price){ p.price=d.price; n++; } if(d.on!=null && d.on!==p.on){ p.on=d.on; n++; if(!p.on) delete S.bag[id]; } } S.draft={}; save(); render(); toast(`Publicado: ${n} ${n===1?'cambio':'cambios'} en la tienda`); },
   nptag:(v,el)=>el.classList.toggle('act'),
   newprod:()=>{ const name=$('#np-name').value.trim(), price=parseFloat($('#np-price').value); if(!name||!(price>0)){ toast('Escribe nombre y precio'); return; }
+    const dup = S.products.find(p=>norm(p.name)===norm(name)); if (dup){ toast(`“${dup.name}” ya existe en el catálogo`); V.adminQ=dup.name; V.adminCat='todas'; render(); return; }
     const cat=$('#np-cat').value; const c=CATS.find(c=>c.id===cat);
     const tags=[...document.querySelectorAll('#np-tags .chip.act')].map(b=>b.dataset.v);
     S.products.push(P('n'+Date.now(),name,cat,$('#np-unit').value,price,price,c.ill,c.bg,tags,{eq:$('#np-eq').value.trim()||undefined,season:$('#np-season').checked}));
-    save(); render(); toast(`${name} ya está en la tienda`); },
+    V.showAdd=false; V.prefill=''; V.adminQ=name; V.adminCat='todas'; save(); render(); toast(`${name} ya está en la tienda`); },
   ptag:v=>{ const [id,t]=v.split('|'); const p=prod(id); p.tags = p.tags.includes(t)? p.tags.filter(x=>x!==t) : [...p.tags,t]; if(t==='Temporada') p.season=p.tags.includes(t); save(); render(); },
   rmphoto:v=>{ delete prod(v).photo; save(); render(); toast('Foto quitada'); },
   newdriver:()=>{ const n=$('#nd-name').value.trim(); if(!n){ toast('Escribe el nombre'); return; } S.drivers.push({id:'d'+Date.now(),name:n,last:0}); save(); render(); toast(`${n} se unió al equipo`); },
@@ -463,7 +497,9 @@ document.addEventListener('change', async e=>{
 document.addEventListener('input', e=>{
   const t=e.target;
   if (t.id==='q'){ V.q=t.value; clearTimeout(t._h); t._h=setTimeout(()=>{ if(V.q.trim()){ const pos=t.selectionStart; V.view='busqueda'; render(); const n=$('#q2'); if(n){ n.focus(); n.setSelectionRange(pos,pos);} } },350); }
-  if (t.id==='q2'){ V.q=t.value; clearTimeout(t._h); t._h=setTimeout(()=>{ const pos=t.selectionStart; if(!V.q.trim()){ go('inicio'); return; } render(); const n=$('#q2'); n.focus(); n.setSelectionRange(pos,pos); },300); }
+  if (t.id==='q2'){ V.q=t.value; clearTimeout(t._h); t._h=setTimeout(()=>{ const pos=t.selectionStart; if(V.q.trim()) V.view='busqueda'; else if(V.view==='busqueda') V.view='productos'; render(); const n=$('#q2'); if(n){ n.focus(); n.setSelectionRange(pos,pos); } },300); }
+  if (t.id==='aq'){ V.adminQ=t.value; clearTimeout(t._h); t._h=setTimeout(()=>{ const pos=t.selectionStart; const f=V.showAdd?{name:$('#np-name')?.value}:null; if(f) V.prefill=f.name; render(); const n=$('#aq'); if(n){ n.focus(); n.setSelectionRange(pos,pos); } },250); }
+  if (t.id==='np-name'){ V.prefill=t.value; const h=$('#np-hint'); if(h) h.innerHTML=dupHint(t.value); }
   if (t.dataset.f){ S.form[t.dataset.f] = t.type==='checkbox'? t.checked : t.value; if(t.dataset.f==='col'){ const z=ZONES.find(z=>z.cols.some(c=>c[1]===t.value)); const c=z.cols.find(c=>c[1]===t.value); S.zone={cp:c[0],col:c[1],zone:z.id}; render(); } save(); }
   if (t.dataset.price){ const id=t.dataset.price, v=parseFloat(t.value); if(!isNaN(v)){ S.draft[id]={...S.draft[id], price:v}; cleanDraft(id); const btn=document.querySelector('[data-a="publish"]'); const n=Object.keys(S.draft).length; if(btn){ btn.disabled=!n; btn.textContent = n?`Publicar ${n} ${n===1?'cambio':'cambios'}`:'Sin cambios por publicar'; } const p=prod(id); const sm=t.closest('.prow').querySelector('small'); const d=v-p.prev; if((S.draft[id]?.on ?? p.on)){ sm.className=d>0?'up':d<0?'down':'same'; sm.textContent=`${UNITS[p.unit]} · ayer ${money(p.prev)} ${d>0?'▲':d<0?'▼':'· igual'}`; } } }
   if (t.dataset.assign){ const o=orderBy(t.dataset.assign); o.driver=t.value; save(); toast(`#${o.id} asignado a ${S.drivers.find(d=>d.id===t.value).name}`); render(); }
@@ -487,7 +523,6 @@ function render(){
   if (S.role==='admin' && V.view!=='admin' && V.view!=='zonas') V.view='admin';
   if (S.role==='repartidor' && V.view!=='repartidor' && V.view!=='zonas') V.view='repartidor';
   let html = (VIEWS[V.view]||VIEWS.inicio)();
-  if (V.view==='busqueda') html = html.replace('<div class="wrap">', `<div class="wrap"><label class="search" style="margin-top:16px;box-shadow:var(--shadow)">${I.search}<input id="q2" type="search" value="${esc(V.q)}" autocomplete="off" aria-label="Buscar"></label>`);
   $('#main').innerHTML = html + `<div class="wrap"><p class="note" style="text-align:center;margin-block:26px 10px">Demostración de Mercappdito · <button class="link" style="font-size:12px" data-a="reset">Reiniciar demo</button></p></div>`;
   $('#side').innerHTML = navHTML();
   $('#bagbar').innerHTML = bagbarHTML();

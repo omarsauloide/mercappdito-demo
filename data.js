@@ -267,7 +267,7 @@ const DEFAULT = () => { const g = genData(); return {
 const KEY = 'mercappdito-v3';
 let S;
 try { S = JSON.parse(localStorage.getItem(KEY)) || DEFAULT(); } catch(e){ S = DEFAULT(); }
-let V = {view:'inicio', arg:null, q:'', tag:null, adminTab:'resumen', orderFilter:'abiertos', driverTab:curTurno(), driverId:'luis', open:{}};
+let V = {view:'inicio', arg:null, q:'', tag:null, adminQ:'', adminCat:'todas', showAdd:false, prefill:'', adminTab:'resumen', orderFilter:'abiertos', driverTab:curTurno(), driverId:'luis', open:{}};
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); return true; } catch(e){ return false; } };
 
 const $ = s => document.querySelector(s);
