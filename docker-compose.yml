@@ -1,0 +1,23 @@
+# Mercappdito (demo) en el VPS de Hostinger.
+# Al iniciar o reiniciar, descarga la versión más reciente de este repositorio.
+services:
+  mercappdito:
+    image: nginx:alpine
+    restart: unless-stopped
+    command: >
+      sh -c "for f in index.html data.js app.js; do
+      wget -qO /usr/share/nginx/html/$$f https://raw.githubusercontent.com/omarsauloide/mercappdito-demo/main/$$f || exit 1;
+      done; exec nginx -g 'daemon off;'"
+    networks:
+      - appsmith-ogqn_default
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.mercappdito.rule=Host(`mercappdito.srv2013178.hstgr.cloud`)
+      - traefik.http.routers.mercappdito.entrypoints=websecure
+      - traefik.http.routers.mercappdito.tls=true
+      - traefik.http.routers.mercappdito.tls.certresolver=letsencrypt
+      - traefik.http.services.mercappdito.loadbalancer.server.port=80
+
+networks:
+  appsmith-ogqn_default:
+    external: true
