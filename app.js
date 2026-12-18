@@ -465,18 +465,22 @@ const ACT = {
   closeadd:()=>{ V.showAdd=false; V.prefill=''; render(); },
   simulate:()=>{ const r=rng(Date.now()%1e9); const o=makeOrder(r, Date.now(), {status:0, demo:false, turno:curTurno()}); o.times=[fmtT(o.t)]; const d=newOrder(o); save(); V.orderFilter='abiertos'; render(); toast(`Pedido #${o.id} asignado a ${d.name} (tenía menos pedidos abiertos)`); },
   toggle:v=>{ const p=prod(v); const cur = S.draft[v]?.on ?? p.on; S.draft[v] = {...S.draft[v], on:!cur}; cleanDraft(v); render(); },
-  publish:()=>{ let n=0; for (const [id,d] of Object.entries(S.draft)){ const p=prod(id); if(d.price!=null && d.price!==p.price){ p.price=d.price; n++; } if(d.on!=null && d.on!==p.on){ p.on=d.on; n++; if(!p.on) delete S.bag[id]; } } S.draft={}; save(); render(); toast(`Publicado: ${n} ${n===1?'cambio':'cambios'} en la tienda`); },
+  logout:()=>{ logout(); toast('Sesión cerrada'); },
+  publish:()=>{ if (API.on) return onlineDo('Precios publicados para todos', async()=>{ for (const [id,d] of Object.entries(S.draft)){ const p=prod(id); if(!p) continue; const body={}; if(d.price!=null && d.price!==p.price){ body.price=d.price; body.prev=p.price; } if(d.on!=null && d.on!==p.on) body.on=d.on; if(Object.keys(body).length) await patchProd(p, body); } S.draft={}; save(); });
+    let n=0; for (const [id,d] of Object.entries(S.draft)){ const p=prod(id); if(d.price!=null && d.price!==p.price){ p.price=d.price; n++; } if(d.on!=null && d.on!==p.on){ p.on=d.on; n++; if(!p.on) delete S.bag[id]; } } S.draft={}; save(); render(); toast(`Publicado: ${n} ${n===1?'cambio':'cambios'} en la tienda`); },
   nptag:(v,el)=>el.classList.toggle('act'),
   newprod:()=>{ const name=$('#np-name').value.trim(), price=parseFloat($('#np-price').value); if(!name||!(price>0)){ toast('Escribe nombre y precio'); return; }
     const dup = S.products.find(p=>norm(p.name)===norm(name)); if (dup){ toast(`“${dup.name}” ya existe en el catálogo`); V.adminQ=dup.name; V.adminCat='todas'; render(); return; }
     const cat=$('#np-cat').value; const c=CATS.find(c=>c.id===cat);
     const tags=[...document.querySelectorAll('#np-tags .chip.act')].map(b=>b.dataset.v);
+    if (API.on){ const body={slug:'n'+Date.now(), name, cat, unit:$('#np-unit').value, price, prev:price, ill:c.ill, bg:c.bg, tags, basic:false, season:$('#np-season').checked, on:true, eq:$('#np-eq').value.trim(), sort:Math.max(0,...S.products.map(p=>p.sort||0))+1};
+      V.showAdd=false; V.prefill=''; V.adminQ=name; V.adminCat='todas'; return onlineDo(`${name} ya está en la tienda`, ()=>api('/collections/products/records',{method:'POST', body})); }
     S.products.push(P('n'+Date.now(),name,cat,$('#np-unit').value,price,price,c.ill,c.bg,tags,{eq:$('#np-eq').value.trim()||undefined,season:$('#np-season').checked}));
     V.showAdd=false; V.prefill=''; V.adminQ=name; V.adminCat='todas'; save(); render(); toast(`${name} ya está en la tienda`); },
-  ptag:v=>{ const [id,t]=v.split('|'); const p=prod(id); p.tags = p.tags.includes(t)? p.tags.filter(x=>x!==t) : [...p.tags,t]; if(t==='Temporada') p.season=p.tags.includes(t); save(); render(); },
-  rmphoto:v=>{ delete prod(v).photo; save(); render(); toast('Foto quitada'); },
+  ptag:v=>{ const [id,t]=v.split('|'); const p=prod(id); if (API.on){ const tags = p.tags.includes(t)? p.tags.filter(x=>x!==t) : [...p.tags,t]; const body={tags}; if(t==='Temporada') body.season=tags.includes(t); return onlineDo(null, ()=>patchProd(p, body)); } p.tags = p.tags.includes(t)? p.tags.filter(x=>x!==t) : [...p.tags,t]; if(t==='Temporada') p.season=p.tags.includes(t); save(); render(); },
+  rmphoto:v=>{ if (API.on) return onlineDo('Foto quitada', ()=>patchProd(prod(v), {photo:null})); delete prod(v).photo; save(); render(); toast('Foto quitada'); },
   newdriver:()=>{ const n=$('#nd-name').value.trim(); if(!n){ toast('Escribe el nombre'); return; } S.drivers.push({id:'d'+Date.now(),name:n,last:0}); save(); render(); toast(`${n} se unió al equipo`); },
-  reset:()=>{ S=DEFAULT(); save(); go('inicio'); toast('Demostración reiniciada'); }
+  reset:()=>{ const role=S.role; S=DEFAULT(); if(API.on) S.role=role; save(); go(S.role==='cliente'?'inicio':S.role); toast(API.on?'Pruebas borradas de este celular':'Demostración reiniciada'); loadCatalog(true); }
 };
 function cleanDraft(id){ const p=prod(id), d=S.draft[id]; if(!d) return; if((d.price==null||d.price===p.price)&&(d.on==null||d.on===p.on)) delete S.draft[id]; save(); }
 
@@ -491,6 +495,7 @@ $('#scrim').addEventListener('click', closeAll);
 document.addEventListener('change', async e=>{
   const t=e.target; if(!t.dataset.photo || !t.files?.[0]) return;
   const p=prod(t.dataset.photo);
+  if (API.on){ try { const url = await resizeImage(t.files[0]); const blob = await (await fetch(url)).blob(); const f = new FormData(); f.append('photo', blob, p.id+'.jpg'); return onlineDo(`Foto de ${p.name} lista`, ()=>api(`/collections/products/records/${p.pb}`,{method:'PATCH', form:f})); } catch(_){ toast('No pudimos leer esa imagen. Prueba con una foto JPG o PNG.'); return; } }
   try { const url = await resizeImage(t.files[0]); const old=p.photo; p.photo=url; if(!save()){ p.photo=old; save(); toast('No cupo la foto en la memoria de esta demostración'); return; } render(); toast(`Foto de ${p.name} lista`); }
   catch(_){ toast('No pudimos leer esa imagen. Prueba con una foto JPG o PNG.'); }
 });
@@ -512,21 +517,82 @@ let pendingLive = false;
 const typing = () => { const a=document.activeElement; return a && /INPUT|SELECT|TEXTAREA/.test(a.tagName) && a.type!=='checkbox' && a.type!=='file'; };
 window.addEventListener('storage', e=>{
   if (e.key!==KEY || !e.newValue) return;
-  try { const role=S.role; S = JSON.parse(e.newValue); S.role = role; } catch(_) { return; }
+  try { const role=S.role, prods=S.products; S = JSON.parse(e.newValue); S.role = role; if (API.on) S.products = prods; } catch(_) { return; }
   if (typing()) { pendingLive = true; return; }
   render(); refreshSheet();
 });
 document.addEventListener('focusout', ()=>{ if(!pendingLive) return; setTimeout(()=>{ if(!typing()){ pendingLive=false; render(); refreshSheet(); } },60); });
 
+/* ---------- Servidor (PocketBase) ---------- */
+const API = { on:false, token:null, email:'' };
+try { API.token = localStorage.getItem('mpd-token'); API.email = localStorage.getItem('mpd-email')||''; } catch(_) {}
+async function api(path, {method='GET', body, form}={}){
+  const h = {}; if (API.token) h.Authorization = API.token;
+  let b; if (form) b = form; else if (body!==undefined){ h['Content-Type']='application/json'; b = JSON.stringify(body); }
+  const r = await fetch('/api'+path, {method, headers:h, body:b, cache:'no-store'});
+  if ((r.status===401 || r.status===403) && API.token){ logout(true); throw new Error('auth'); }
+  const ct = r.headers.get('content-type')||'';
+  if (!ct.includes('json')) throw new Error('offline');
+  const d = r.status===204 ? null : await r.json();
+  if (!r.ok) throw new Error(d?.message || ('Error '+r.status));
+  return d;
+}
+const fromRec = r => ({id:r.slug, pb:r.id, name:r.name, cat:r.cat, unit:r.unit, price:r.price, prev:r.prev, ill:r.ill||'saco', bg:r.bg||'#F6EDE1', tags:Array.isArray(r.tags)?r.tags:[], basic:!!r.basic, season:!!r.season, on:!!r.on, eq:r.eq||undefined, sort:r.sort||0, photo:r.photo?`/api/files/${r.collectionId}/${r.id}/${r.photo}`:undefined});
+async function loadCatalog(force){
+  try {
+    const d = await api('/collections/products/records?perPage=500&sort=sort,name');
+    const next = d.items.map(fromRec);
+    const changed = !API.on || JSON.stringify(next)!==JSON.stringify(S.products);
+    API.on = true;
+    if (!changed && !force) return;
+    S.products = next;
+    for (const id of Object.keys(S.bag)) if (!prod(id) || !prod(id).on) delete S.bag[id];
+    for (const id of Object.keys(S.draft)) if (!prod(id)) delete S.draft[id];
+    save();
+    if (typing()) { pendingLive = true; return; }
+    render(); refreshSheet();
+  } catch(e) { if (e.message!=='auth') console.info('Mercappdito sin servidor: modo demostración'); }
+}
+function logout(expired){
+  API.token = null; try { localStorage.removeItem('mpd-token'); } catch(_) {}
+  render(); if (expired) toast('Tu sesión terminó. Vuelve a entrar.');
+}
+const needLogin = () => API.on && !API.token && V.view==='admin';
+function loginHTML(){
+  return roleHero('ADMINISTRADOR','Entrar al panel','Solo para el equipo del negocio') + `<div class="wrap" style="max-width:460px"><form class="panel stack" style="margin-top:18px" id="loginform">
+    <div class="field"><label for="lg-email">Correo</label><input id="lg-email" type="email" autocomplete="username" value="${esc(API.email)}" required></div>
+    <div class="field"><label for="lg-pass">Contraseña</label><input id="lg-pass" type="password" autocomplete="current-password" required></div>
+    <button class="btn nylon" type="submit">Entrar</button>
+    <p class="note" style="margin:0">Es el mismo usuario del panel de la base de datos.</p></form></div>`;
+}
+document.addEventListener('submit', async e=>{
+  if (e.target.id!=='loginform') return; e.preventDefault();
+  const email=$('#lg-email').value.trim(), pass=$('#lg-pass').value;
+  try {
+    const d = await api('/collections/_superusers/auth-with-password',{method:'POST', body:{identity:email, password:pass}});
+    API.token = d.token; API.email = email; try { localStorage.setItem('mpd-token', d.token); localStorage.setItem('mpd-email', email); } catch(_) {}
+    toast('Bienvenido al panel'); await loadCatalog(true); render();
+  } catch(err) { toast('Correo o contraseña incorrectos'); }
+});
+const patchProd = (p, body) => api(`/collections/products/records/${p.pb}`, {method:'PATCH', body});
+async function onlineDo(label, fn){
+  try { await fn(); await loadCatalog(true); if (label) toast(label); }
+  catch(e) { if (e.message!=='auth') toast('No se pudo guardar: '+e.message); }
+}
+setInterval(()=>{ if (API.on && !document.hidden && !V.showAdd) loadCatalog(); }, 20000);
+document.addEventListener('visibilitychange', ()=>{ if (!document.hidden) loadCatalog(); });
+
 /* ---------- Render ---------- */
 function render(){
   if (S.role==='admin' && V.view!=='admin' && V.view!=='zonas') V.view='admin';
   if (S.role==='repartidor' && V.view!=='repartidor' && V.view!=='zonas') V.view='repartidor';
-  let html = (VIEWS[V.view]||VIEWS.inicio)();
-  $('#main').innerHTML = html + `<div class="wrap"><p class="note" style="text-align:center;margin-block:26px 10px">Demostración de Mercappdito · <button class="link" style="font-size:12px" data-a="reset">Reiniciar demo</button></p></div>`;
+  let html = needLogin() ? loginHTML() : (VIEWS[V.view]||VIEWS.inicio)();
+  const foot = API.on ? `Catálogo en línea${API.token?` · ${esc(API.email)} · <button class="link" style="font-size:12px" data-a="logout">Cerrar sesión</button>`:''} · Pedidos de prueba en este celular · <button class="link" style="font-size:12px" data-a="reset">Borrar pruebas</button>` : `Demostración de Mercappdito · <button class="link" style="font-size:12px" data-a="reset">Reiniciar demo</button>`;
+  $('#main').innerHTML = html + `<div class="wrap"><p class="note" style="text-align:center;margin-block:26px 10px">${foot}</p></div>`;
   $('#side').innerHTML = navHTML();
   $('#bagbar').innerHTML = bagbarHTML();
   $('#main').style.paddingBottom = $('#bagbar').innerHTML ? '110px' : '24px';
 }
 if (S.role==='admin') V.view='admin'; else if (S.role==='repartidor') V.view='repartidor';
 render();
+loadCatalog(true);
